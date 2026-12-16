@@ -1,8 +1,10 @@
-all: ./rtl8720dn/rpc.go
+all: ./rtl8720dn/rpc.go ./rtl8720dn/rpc_server.go
 
 ./rtl8720dn/rpc.go: ./testdata/wioterminal-rtl8720dn.idl
-	go run . -I $^ > $@
-	gofmt -w ./rtl8720dn/rpc.go
+	go run . -I $^ -server ./rtl8720dn/rpc_server.go > $@
+	gofmt -w ./rtl8720dn/rpc.go ./rtl8720dn/rpc_server.go
+
+./rtl8720dn/rpc_server.go: ./rtl8720dn/rpc.go
 
 idl: ./testdata/erpc_idl/rpc_system.erpc
 	perl ./testdata/concat_idl.pl ./testdata/erpc_idl/rpc_system.erpc > ./testdata/wioterminal-rtl8720dn.idl

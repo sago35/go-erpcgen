@@ -12,11 +12,15 @@ import (
 )
 
 func main() {
-	filePath := ""
+	filePath, serverPath := "", ""
 	flag.StringVar(&filePath, "I", "./erpc_idl/rpc_system.erpc", "Add search path for imports")
+	flag.StringVar(&serverPath, "server", "", "Write the server code to `file`; not generated when empty")
 	flag.Parse()
 
 	err := run(filePath)
+	if err == nil && serverPath != "" {
+		err = runServer(filePath, serverPath)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
