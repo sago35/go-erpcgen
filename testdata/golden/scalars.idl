@@ -1,0 +1,12 @@
+program rpc
+interface rpc_t {
+    f_bool() -> bool
+    f_u8() -> uint8
+    f_i8() -> int8
+    f_u16() -> uint16
+    f_i16() -> int16
+    f_u32() -> uint32
+    f_i32() -> int32
+    f_out(out bool a, out uint8 b, out int16 c) -> void
+    f_inout(inout uint32 a) -> void
+}

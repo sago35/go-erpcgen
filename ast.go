@@ -22,6 +22,7 @@ type Expression interface {
 type Program struct {
 	Statements []Statement
 	Structs    map[string]*StructStatement
+	Enums      map[string]*EnumStatement
 }
 
 func (p *Program) TokenLiteral() string {

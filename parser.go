@@ -31,6 +31,7 @@ func (p *Parser) ParserProgram() *Program {
 	program := &Program{}
 	program.Statements = []Statement{}
 	program.Structs = map[string]*StructStatement{}
+	program.Enums = map[string]*EnumStatement{}
 
 	for p.curToken.Type != TOK_EOF {
 		stmt := p.parseStatement()
@@ -39,6 +40,10 @@ func (p *Parser) ParserProgram() *Program {
 			switch stmt := stmt.(type) {
 			case *StructStatement:
 				program.Structs[stmt.Name.Value] = stmt
+			case *EnumStatement:
+				if stmt != nil {
+					program.Enums[stmt.Name.Value] = stmt
+				}
 			}
 		}
 		p.nextToken()

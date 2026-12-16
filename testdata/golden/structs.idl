@@ -1,0 +1,21 @@
+program rpc
+enum E_KIND { A = 1, B };
+struct S_INNER
+{
+    uint8[2] addr;
+    bool ok;
+};
+struct S_PARAM
+{
+    uint16 interval;
+    E_KIND kind;
+    S_INNER inner;
+    int32 value;
+    int16[2] pair;
+};
+interface rpc_t {
+    set_param(E_KIND k, in S_PARAM p) -> uint8
+    get_param(out S_PARAM p) -> bool
+    find(uint8 idx) -> @nullable S_PARAM
+    get_kind(inout E_KIND k) -> void
+}

@@ -4,8 +4,8 @@ all: ./rtl8720dn/rpc.go
 	go run . -I $^ > $@
 	gofmt -w ./rtl8720dn/rpc.go
 
-./testdata/wioterminal-rtl8720dn.idl: ./testdata/erpc_idl/rpc_system.erpc FORCE
-	perl ./testdata/concat_idl.pl ./testdata/erpc_idl/rpc_system.erpc > $@
+idl: ./testdata/erpc_idl/rpc_system.erpc
+	perl ./testdata/concat_idl.pl ./testdata/erpc_idl/rpc_system.erpc > ./testdata/wioterminal-rtl8720dn.idl
 
 smoketest:
 	go build ./examples/01_check_firmware_version/
@@ -25,5 +25,4 @@ smoketest:
 	tinygo build -o /tmp/test.hex --target wioterminal --size short ./examples/tlsclient/
 	tinygo build -o /tmp/test.hex --target wioterminal --size short ./examples/webclient/
 
-.PHONY: FORCE
-FORCE:
+.PHONY: idl

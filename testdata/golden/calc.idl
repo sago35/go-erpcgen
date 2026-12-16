@@ -1,0 +1,31 @@
+program rpc
+enum E_KIND { A = 1, B };
+struct S_INNER
+{
+    uint8[2] addr;
+    bool ok;
+};
+struct S_PARAM
+{
+    uint16 interval;
+    E_KIND kind;
+    S_INNER inner;
+    int32 value;
+};
+interface rpc_calc {
+    add(uint8 a, int16 b, uint32 c, bool d, int8 e) -> int32
+    swap(inout uint16 x, inout uint16 y) -> void
+    split(int32 v, out uint8 hi, out uint8 lo) -> bool
+    kind(E_KIND k) -> E_KIND
+    make(in S_PARAM p, out S_PARAM q) -> uint8
+    find(uint8 idx) -> @nullable S_PARAM
+    mac(in uint8[6] a, out uint8[6] b) -> void
+    name(in string s, in string t @nullable, in binary d, in binary n @nullable) -> uint16
+    echo(in binary d, out binary o) -> void
+    peek(out binary o @nullable) -> uint8
+    blob() -> binary
+    maybe(uint8 idx) -> @nullable binary
+    greet() -> string
+    notify(uint8 x) -> void
+    oneway ping(uint8 x)
+}
