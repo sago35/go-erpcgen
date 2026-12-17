@@ -5,17 +5,22 @@ import (
 	"fmt"
 	"io/ioutil"
 	"log"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 func main() {
-	filePath := ""
+	filePath, serverPath := "", ""
 	flag.StringVar(&filePath, "I", "./erpc_idl/rpc_system.erpc", "Add search path for imports")
+	flag.StringVar(&serverPath, "server", "", "Write the server code to `file`; not generated when empty")
 	flag.Parse()
 
 	err := run(filePath)
+	if err == nil && serverPath != "" {
+		err = runServer(filePath, serverPath)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -296,6 +301,10 @@ type GoArgument struct {
 	ArraySize int
 	Typ       []string
 	Nullable  bool
+
+	// Enum and Struct are set when the type is declared in the IDL.
+	Enum   bool
+	Struct *StructStatement
 }
 
 func (a GoArgument) Type() string {
@@ -314,10 +323,28 @@ func (a GoArgument) Size() int {
 	case "[]uint8":
 		ret = a.ArraySize
 	}
-	if strings.HasPrefix(a.Type(), "RPC_T") {
+	if a.Enum {
 		ret = 4
 	}
 	return ret
+}
+
+// ByPointer reports whether an out or inout argument is passed as a pointer.
+func (a GoArgument) ByPointer() bool {
+	if !a.Out {
+		return false
+	}
+	_, ok := scalars[a.Type()]
+	return ok || a.Enum || a.Struct != nil
+}
+
+// Value returns the expression of the argument's value.
+// A struct is not dereferenced because its fields are reached through the pointer.
+func (a GoArgument) Value() string {
+	if a.ByPointer() && a.Struct == nil {
+		return "*" + a.Name
+	}
+	return a.Name
 }
 
 func (a GoArgument) String() string {
@@ -342,26 +369,18 @@ func (a GoArgument) String() string {
 }
 
 func (a GoArgument) ArgString() string {
-	if a.Out {
-		switch a.Type() {
-		case "uint8", "int8", "bool", "uint16", "int16", "uint32", "int32":
-			return fmt.Sprintf("%s *%s", a.Name, a.Type())
-		}
+	if a.ByPointer() {
+		return fmt.Sprintf("%s *%s", a.Name, a.Type())
 	}
 	return fmt.Sprintf("%s %s", a.Name, a.Type())
 }
 
 func (a *GoArgument) SetNullable(opt []string) {
-	f := a.Nullable
-	for _, o := range opt {
-		if o == "nullable" {
-			f = true
-		}
-	}
-	a.Nullable = f
+	a.Nullable = a.Nullable || isNullable(opt)
 }
 
 func generateGoCode(p *Program) error {
+	g := &generator{w: os.Stdout, p: p}
 	sid := 1
 
 	fmt.Printf("// Automatically generated file. DO NOT EDIT.\n")
@@ -374,6 +393,8 @@ func generateGoCode(p *Program) error {
 	fmt.Printf("	\"fmt\"\n")
 	fmt.Printf(")\n")
 	fmt.Printf("\n")
+
+	g.types()
 
 	for _, stmt := range p.Statements {
 		switch stmt := stmt.(type) {
@@ -389,6 +410,11 @@ func generateGoCode(p *Program) error {
 				typ := strings.Join(x.Return.Type, " ")
 				if typ == "binary" {
 					typ = "[]byte"
+				}
+				retStruct := p.Structs[typ]
+				retNullable := isNullable(x.Return.Options)
+				if retStruct != nil && retNullable {
+					typ = "*" + typ
 				}
 
 				arguments := []GoArgument{}
@@ -423,13 +449,10 @@ func generateGoCode(p *Program) error {
 						}
 						a.Typ = append(a.Typ, t)
 					}
-					a.Name = arg.Name
-					if a.Name == "func" {
-						a.Name = "fn"
-					} else if a.Name == "len" {
-						a.Name = "length"
-					}
+					a.Name = goArgName(arg.Name)
 					a.SetNullable(arg.Options)
+					_, a.Enum = p.Enums[a.Type()]
+					a.Struct = p.Structs[a.Type()]
 					arguments = append(arguments, a)
 				}
 
@@ -456,16 +479,14 @@ func generateGoCode(p *Program) error {
 						if !a.In {
 							continue
 						}
-						name := a.Name
-						if a.Out {
-							switch a.Type() {
-							case "uint8", "int8", "bool", "uint16", "int16", "uint32", "int32", "[]byte":
-								name = "*" + name
-							}
-						}
+						name := a.Value()
 
 						fmt.Printf("	// %s\n", a.String())
-						if a.Size() > 0 {
+						if a.Struct != nil {
+							if err := g.walk(clientEncode{g}, name, a.Type(), "", 0); err != nil {
+								return err
+							}
+						} else if a.Size() > 0 {
 							if a.Type() == "bool" {
 								fmt.Printf("	if %s {\n", name)
 								fmt.Printf("		msg = append(msg, 1)\n")
@@ -523,35 +544,16 @@ func generateGoCode(p *Program) error {
 						if !a.Out {
 							continue
 						}
-						name := a.Name
-						switch a.Type() {
-						case "uint8", "int8", "bool", "uint16", "int16", "uint32", "int32":
-							name = "*" + name
-						}
+						name := a.Value()
 
 						fmt.Printf("	// %s\n", a.String())
+						if _, ok := g.sizeOf(a.Type()); ok || a.Struct != nil {
+							if err := g.walk(clientDecode{g}, name, a.Type(), "", 0); err != nil {
+								return err
+							}
+							continue
+						}
 						switch a.Type() {
-						case "bool":
-							fmt.Printf("	%s = payload[widx] != 0\n", name)
-							fmt.Printf("	widx += 1\n")
-						case "uint8":
-							fmt.Printf("	%s = payload[widx]\n", name)
-							fmt.Printf("	widx += 1\n")
-						case "uint16":
-							fmt.Printf("	%s = binary.LittleEndian.Uint16(payload[widx:])\n", name)
-							fmt.Printf("	widx += 2\n")
-						case "uint32":
-							fmt.Printf("	%s = binary.LittleEndian.Uint32(payload[widx:])\n", name)
-							fmt.Printf("	widx += 4\n")
-						case "int8":
-							fmt.Printf("	%s = int8(payload[widx])\n", name)
-							fmt.Printf("	widx += 1\n")
-						case "int16":
-							fmt.Printf("	%s = int16(binary.LittleEndian.Uint16(payload[widx:]))\n", name)
-							fmt.Printf("	widx += 2\n")
-						case "int32":
-							fmt.Printf("	%s = int32(binary.LittleEndian.Uint32(payload[widx:]))\n", name)
-							fmt.Printf("	widx += 4\n")
 						case "string", "[]byte":
 							if a.Nullable {
 								fmt.Printf("	%s_length := binary.LittleEndian.Uint32(payload[widx:])\n", a.Name)
@@ -592,20 +594,36 @@ func generateGoCode(p *Program) error {
 				}
 
 				if typ == "" || typ == "void" {
+				} else if retStruct != nil && retNullable {
+					// A nullable return starts with a null flag (erpc_basic_codec writeNullFlag).
+					fmt.Printf("	var result %s\n", typ)
+					fmt.Printf("	isNull := payload[widx] == 1\n")
+					fmt.Printf("	widx += 1\n")
+					fmt.Printf("	if !isNull {\n")
+					fmt.Printf("		result = new(%s)\n", retStruct.Name.Value)
+					if err := g.walk(clientDecode{g}, "result", retStruct.Name.Value, "", 0); err != nil {
+						return err
+					}
+					fmt.Printf("	}\n")
+				} else if retStruct != nil {
+					fmt.Printf("	var result %s\n", typ)
+					if err := g.walk(clientDecode{g}, "result", typ, "", 0); err != nil {
+						return err
+					}
 				} else if typ == "[]byte" {
 					fmt.Printf("	var result []byte\n")
 					fmt.Printf("	%s_length := binary.LittleEndian.Uint32(payload[widx:])\n", "result")
 					fmt.Printf("	widx += 4\n")
 					fmt.Printf("	copy(result, payload[widx:%s_length])\n", "result")
-				} else if typ == "bool" {
+				} else if typ == "bool" || typ == "uint8" || typ == "int8" || typ == "uint16" || typ == "int16" {
 					fmt.Printf("	var result %s\n", typ)
-					fmt.Printf("	result = binary.LittleEndian.Uint32(payload[widx:]) == 1\n")
+					fmt.Printf("	result = %s\n", g.payloadExpr(typ))
 				} else if typ == "string" {
 					fmt.Printf("	var result %s\n", typ)
 					fmt.Printf("	%s_length := binary.LittleEndian.Uint32(payload[widx:])\n", "result")
 					fmt.Printf("	widx += 4\n")
 					fmt.Printf("	result = %s(payload[widx:widx+int(%s_length)])\n", typ, "result")
-				} else if typ == "int32" || typ == "int16" || typ == "int8" {
+				} else if typ == "int32" {
 					fmt.Printf("	var result %s\n", typ)
 					fmt.Printf("	x := binary.LittleEndian.Uint32(payload[widx:])\n")
 					fmt.Printf("	result = %s(x)\n", typ)
