@@ -38,6 +38,10 @@ func clientCode(t *testing.T, p *Program) []byte {
 	os.Stdout = f
 	err = generateGoCode(p)
 	os.Stdout = stdout
+	// Windows cannot remove a file that is still open, which fails the t.TempDir() cleanup.
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
 		t.Fatalf("generateGoCode() error = %v", err)
 	}
